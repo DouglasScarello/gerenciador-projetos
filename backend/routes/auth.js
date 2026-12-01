@@ -43,8 +43,11 @@ router.post('/login', loginLimiter, catchAsync(async (req, res) => {
   }
 
   const identifier = email.trim();
+  // ILIKE trata % e _ como curinga: mandar "%" casava com o primeiro usuário
+  // da tabela. Para login por nome sem diferenciar maiúscula, o certo é
+  // comparar em lower(), que é igualdade exata.
   const { rows } = await pool.query(
-    'SELECT id, name, email, password_hash FROM users WHERE email = $1 OR name ILIKE $1',
+    'SELECT id, name, email, password_hash FROM users WHERE email = $1 OR lower(name) = lower($1)',
     [identifier]
   );
   const user = rows[0];

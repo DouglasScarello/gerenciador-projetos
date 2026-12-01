@@ -20,19 +20,41 @@ const tasksRepository = {
         return rows;
     },
 
-    async update(taskId, title, description, status, priority, label, dueDate, userId) {
+    // Mapa fixo campo-da-API -> coluna. O nome da coluna NUNCA vem do input:
+    // só chaves presentes aqui entram no SQL, o valor vai sempre parametrizado.
+    COLUNAS_ATUALIZAVEIS: {
+        title: 'title',
+        description: 'description',
+        status: 'status',
+        priority: 'priority',
+        label: 'label',
+        dueDate: 'due_date'
+    },
+
+    async update(taskId, fields, userId) {
+        const sets = [];
+        const valores = [];
+
+        for (const [campo, coluna] of Object.entries(tasksRepository.COLUNAS_ATUALIZAVEIS)) {
+            if (!Object.prototype.hasOwnProperty.call(fields, campo)) continue;
+            valores.push(fields[campo]);
+            sets.push(`${coluna} = $${valores.length}`);
+        }
+
+        if (sets.length === 0) return undefined;
+
+        valores.push(taskId);
+        const idxId = valores.length;
+        valores.push(userId);
+        const idxDono = valores.length;
+
         const { rows } = await pool.query(
             `UPDATE tasks t
-       SET title = COALESCE($1, t.title),
-           description = COALESCE($2, t.description),
-           status = COALESCE($3, t.status),
-           priority = COALESCE($4, t.priority),
-           label = COALESCE($5, t.label),
-           due_date = COALESCE($6, t.due_date)
+       SET ${sets.join(', ')}
        FROM projects p
-       WHERE t.id = $7 AND t.project_id = p.id AND p.owner_id = $8
+       WHERE t.id = $${idxId} AND t.project_id = p.id AND p.owner_id = $${idxDono}
        RETURNING t.*`,
-            [title, description, status, priority, label, dueDate, taskId, userId]
+            valores
         );
         return rows[0];
     },

@@ -73,8 +73,67 @@ describe('tasksService', () => {
 
         const result = await tasksService.updateTask(101, { status: 'done' }, 10);
 
-        expect(tasksRepository.update).toHaveBeenCalledWith(101, null, null, 'done', null, null, null, 10);
+        // Só o campo enviado chega ao repository — nada de mandar os outros
+        // como null e deixar o COALESCE decidir.
+        expect(tasksRepository.update).toHaveBeenCalledWith(101, { status: 'done' }, 10);
         expect(result.status).toBe('done');
+    });
+
+    test('nao deve mandar campo ausente pro repository (regressao do COALESCE)', async () => {
+        tasksRepository.update.mockResolvedValue({ id: 101, title: 'x', status: 'todo', project_id: 1 });
+
+        await tasksService.updateTask(101, { priority: 'high' }, 10);
+
+        const camposEnviados = tasksRepository.update.mock.calls[0][1];
+        expect(Object.keys(camposEnviados)).toEqual(['priority']);
+        expect(camposEnviados).not.toHaveProperty('title');
+        expect(camposEnviados).not.toHaveProperty('dueDate');
+    });
+
+    test('deve permitir limpar o prazo mandando dueDate null', async () => {
+        tasksRepository.update.mockResolvedValue({ id: 101, title: 'x', status: 'todo', due_date: null, project_id: 1 });
+
+        const result = await tasksService.updateTask(101, { dueDate: null }, 10);
+
+        // null precisa chegar como null (= limpa). Com COALESCE isso era
+        // interpretado como "mantém o valor atual" e o prazo nunca saía.
+        expect(tasksRepository.update).toHaveBeenCalledWith(101, { dueDate: null }, 10);
+        expect(result.dueDate).toBeNull();
+    });
+
+    test('deve rejeitar status fora do dominio com 400, nao gravar no banco', async () => {
+        await expect(
+            tasksService.updateTask(101, { status: 'abacaxi' }, 10)
+        ).rejects.toMatchObject({ status: 400 });
+
+        expect(tasksRepository.update).not.toHaveBeenCalled();
+    });
+
+    test('deve rejeitar prioridade invalida na criacao', async () => {
+        projectsRepository.findByIdAndOwner.mockResolvedValue({ id: 1, owner_id: 10 });
+
+        await expect(
+            tasksService.createTask(1, { title: 'x', priority: 'urgentissimo' }, 10)
+        ).rejects.toMatchObject({ status: 400 });
+
+        expect(tasksRepository.create).not.toHaveBeenCalled();
+    });
+
+    test('title null deve virar 400, nao TypeError 500', async () => {
+        // Antes: `data.title.trim()` estourava "Cannot read properties of null".
+        await expect(
+            tasksService.updateTask(101, { title: null }, 10)
+        ).rejects.toMatchObject({ status: 400 });
+
+        expect(tasksRepository.update).not.toHaveBeenCalled();
+    });
+
+    test('corpo vazio deve dar 400 em vez de UPDATE sem SET', async () => {
+        await expect(
+            tasksService.updateTask(101, {}, 10)
+        ).rejects.toMatchObject({ status: 400 });
+
+        expect(tasksRepository.update).not.toHaveBeenCalled();
     });
 
     test('deve lancar erro ao tentar atualizar tarefa inexistente ou de outro usuario', async () => {
